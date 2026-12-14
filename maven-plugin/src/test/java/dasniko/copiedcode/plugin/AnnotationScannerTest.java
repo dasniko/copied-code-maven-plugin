@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -172,5 +173,163 @@ class AnnotationScannerTest {
 			""");
 		assertThat(elements.get(0).errors()).singleElement().asString().contains("several variables");
 		assertThat(elements.get(1).errors()).isEmpty();
+	}
+
+	@Test
+	void singleAnnotationIsNotRepeated() {
+		assertThat(scan("""
+			import dasniko.copiedcode.CopiedFrom;
+			class A {
+				@CopiedFrom(artifact = "g:a", source = "a.Up", version = "1.0") void a() {}
+				@CopiedFrom(artifact = "g:a", source = "a.Up", version = "1.0") void b() {}
+			}
+			""")).extracting(AnnotatedElement::repeated).containsExactly(false, false);
+	}
+
+	@Test
+	void eachRepeatedAnnotationIsAnElementOfItsOwn() {
+		var elements = scan("""
+			package de.example;
+
+			import dasniko.copiedcode.CopiedFromKeycloak;
+
+			class Local {
+				@CopiedFromKeycloak(source = "org.keycloak.A#authenticateClient(Context)", version = "26.8.2", modified = true)
+				@CopiedFromKeycloak(source = "org.keycloak.B#authenticateClient(Context)", version = "26.8.1", modified = true)
+				void authenticateClient(Context context) {}
+
+				@CopiedFromKeycloak(source = "org.keycloak.A", version = "26.8.2")
+				void other() {}
+			}
+			""");
+
+		assertThat(elements)
+			.extracting(AnnotatedElement::localElement, e -> e.attributes().get("source"), e -> e.attributes().get("version"),
+				AnnotatedElement::line, AnnotatedElement::repeated)
+			.containsExactly(
+				tuple("de.example.Local#authenticateClient(Context)", "org.keycloak.A#authenticateClient(Context)", "26.8.2", 6, true),
+				tuple("de.example.Local#authenticateClient(Context)", "org.keycloak.B#authenticateClient(Context)", "26.8.1", 7, true),
+				tuple("de.example.Local#other()", "org.keycloak.A", "26.8.2", 10, false));
+		assertThat(elements).allSatisfy(e -> assertThat(e.errors()).isEmpty());
+	}
+
+	@Test
+	void readsContainerAnnotations() {
+		var elements = scan("""
+			import dasniko.copiedcode.CopiedFrom;
+			import dasniko.copiedcode.CopiedFromKeycloak.List;
+			class A {
+				@CopiedFrom.List({
+					@CopiedFrom(artifact = "g:a", source = "a.Up#a()", version = "1.0"),
+					@CopiedFrom(artifact = "g:a", source = "a.Other#a()", version = "1.0")
+				})
+				void a() {}
+
+				@dasniko.copiedcode.CopiedFromKeycloak.List(value = {
+					@dasniko.copiedcode.CopiedFromKeycloak(source = "a.Up#b()", version = "1.0"),
+					@dasniko.copiedcode.CopiedFromKeycloak(source = "a.Other#b()", version = "1.0")
+				})
+				void b() {}
+
+				@dasniko.copiedcode.CopiedFrom.List(@CopiedFrom(artifact = "g:a", source = "a.Up#c()", version = "1.0"))
+				void c() {}
+
+				@List({@dasniko.copiedcode.CopiedFromKeycloak(source = "a.Up#d()", version = "1.0")})
+				void d() {}
+			}
+			""");
+
+		assertThat(elements)
+			.extracting(AnnotatedElement::kind, e -> e.attributes().get("source"), AnnotatedElement::line, AnnotatedElement::repeated)
+			.containsExactly(
+				tuple(AnnotatedElement.Kind.GENERIC, "a.Up#a()", 5, true),
+				tuple(AnnotatedElement.Kind.GENERIC, "a.Other#a()", 6, true),
+				tuple(AnnotatedElement.Kind.KEYCLOAK, "a.Up#b()", 11, true),
+				tuple(AnnotatedElement.Kind.KEYCLOAK, "a.Other#b()", 12, true),
+				tuple(AnnotatedElement.Kind.GENERIC, "a.Up#c()", 16, false),
+				tuple(AnnotatedElement.Kind.KEYCLOAK, "a.Up#d()", 19, false));
+		assertThat(elements).allSatisfy(e -> assertThat(e.errors()).isEmpty());
+	}
+
+	@Test
+	void ignoresUnrelatedContainerAnnotations() {
+		assertThat(scan("""
+			import dasniko.copiedcode.CopiedFrom;
+			import java.util.List;
+			class A {
+				@CopiedFromKeycloak.List({}) @List({}) @other.CopiedFrom.List({}) void a() {}
+			}
+			""")).isEmpty();
+	}
+
+	@Test
+	void reportsContainerWithOtherValues() {
+		var element = scan("""
+			import dasniko.copiedcode.CopiedFrom;
+			class A {
+				@CopiedFrom.List({@Deprecated}) void a() {}
+			}
+			""").getFirst();
+		assertThat(element.errors()).containsExactly("@CopiedFrom.List must contain @CopiedFrom annotations only, but contains '@Deprecated'");
+	}
+
+	@Test
+	void mixesCopiedFromAndCopiedFromKeycloak() {
+		var elements = scan("""
+			import dasniko.copiedcode.CopiedFrom;
+			import dasniko.copiedcode.CopiedFromKeycloak;
+			class A {
+				@CopiedFromKeycloak(source = "org.keycloak.Up", version = "26.0.0")
+				@CopiedFrom(artifact = "org.apache.commons:commons-lang3", source = "org.apache.commons.lang3.StringUtils", version = "3.17.0")
+				static boolean isBlank(CharSequence cs) { return false; }
+			}
+			""");
+		assertThat(elements).extracting(AnnotatedElement::kind, AnnotatedElement::repeated)
+			.containsExactly(tuple(AnnotatedElement.Kind.KEYCLOAK, true), tuple(AnnotatedElement.Kind.GENERIC, true));
+		assertThat(elements).allSatisfy(e -> assertThat(e.errors()).isEmpty());
+	}
+
+	@Test
+	void resolvesTheDefaultMemberForEachAnnotation() {
+		var refs = scan("""
+			import dasniko.copiedcode.CopiedFromKeycloak;
+			class A {
+				@CopiedFromKeycloak(source = "org.keycloak.JWTClientAuthenticator", version = "26.8.2")
+				@CopiedFromKeycloak(source = "org.keycloak.JWTClientSecretAuthenticator", version = "26.8.2")
+				@CopiedFromKeycloak(source = "org.keycloak.Other#check(Context)", version = "26.8.2")
+				public void authenticateClient(Context context) {}
+			}
+			""").stream().map(CopiedCodeReference::from).toList();
+		assertThat(refs).extracting(r -> r.source().toString(), CopiedCodeReference::derivedMember).containsExactly(
+			tuple("org.keycloak.JWTClientAuthenticator#authenticateClient(Context)", true),
+			tuple("org.keycloak.JWTClientSecretAuthenticator#authenticateClient(Context)", true),
+			tuple("org.keycloak.Other#check(Context)", false));
+	}
+
+	@Test
+	void sameUpstreamElementTwiceIsInvalid() {
+		var elements = scan("""
+			import dasniko.copiedcode.CopiedFrom;
+			import dasniko.copiedcode.CopiedFromKeycloak;
+			class A {
+				@CopiedFromKeycloak(source = "org.keycloak.Up", version = "26.0.0")
+				@CopiedFromKeycloak(source = "org.keycloak.Up#a(int)", version = "26.1.0")
+				@CopiedFromKeycloak(source = "org.keycloak.Up#a(int)", version = "26.1.0", artifact = "kc")
+				@CopiedFrom(artifact = "org.keycloak:kc", source = "org.keycloak.Up", version = "26.0.0")
+				@CopiedFrom(artifact = "org.keycloak:other", source = "org.keycloak.Up", version = "26.0.0")
+				void a(int i) {}
+			}
+			""");
+		assertThat(elements).extracting(AnnotatedElement::errors).containsExactly(
+			List.of("references the same upstream element org.keycloak:? org.keycloak.Up#a(int) as the annotation in line 5"),
+			List.of("references the same upstream element org.keycloak:? org.keycloak.Up#a(int) as the annotation in line 4"),
+			List.of("references the same upstream element org.keycloak:kc org.keycloak.Up#a(int) as the annotation in line 7"),
+			List.of("references the same upstream element org.keycloak:kc org.keycloak.Up#a(int) as the annotation in line 6"),
+			List.of());
+
+		var result = new Checker(gav -> Optional.empty(), new VersionResolver(List.of(), List.of(), List.of()), List.of(), true)
+			.check(elements.getFirst());
+		assertThat(result.status()).isEqualTo(CheckResult.Status.INVALID);
+		assertThat(result.name()).isEqualTo("A#a(int) from org.keycloak.Up");
 	}
 }

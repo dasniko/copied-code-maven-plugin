@@ -12,13 +12,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 class CheckerTest {
 
@@ -181,14 +184,94 @@ class CheckerTest {
 		if (artifact != null) {
 			attributes.put("artifact", artifact);
 		}
-		var element = new AnnotatedElement(kind, Path.of("Local.java"), 1, "Local", defaultMember, attributes, List.of());
+		var element = new AnnotatedElement(kind, Path.of("Local.java"), 1, "Local", defaultMember, attributes, List.of(), false);
+		return checker().check(element);
+	}
+
+	private Checker checker() {
 		Checker.SourcesResolver resolver = gav -> {
 			resolvedSources.add(gav);
 			return Optional.ofNullable(jars.get(gav));
 		};
-		var checker = new Checker(resolver,
+		return new Checker(resolver,
 			new VersionResolver(upstreams, dependencies.stream().map(Dependency::gav).toList(), List.of()), dependencies, true);
-		return checker.check(element);
+	}
+
+	@Test
+	void checksEachOfSeveralAnnotationsOnItsOwn() {
+		var elements = new AnnotationScanner().scan(Path.of("Local.java"), Parsers.create().parse("""
+			package de.example;
+
+			import dasniko.copiedcode.CopiedFrom;
+			import dasniko.copiedcode.CopiedFromKeycloak;
+
+			class Local {
+				@CopiedFrom(artifact = "g:a", source = "up.Foo", version = "1")
+				@CopiedFromKeycloak(artifact = "kc-core", source = "kc.Core#x", version = "1", modified = true)
+				int add(int a, int b, int c) {
+					return a + b + c;
+				}
+
+				@CopiedFrom(artifact = "g:a", source = "up.Foo", version = "1")
+				int add(int a, int b) {
+					return a + b;
+				}
+			}
+			""").getResult().orElseThrow());
+		var checker = checker();
+		var results = elements.stream().map(checker::check).toList();
+
+		assertThat(results).extracting(CheckResult::status, CheckResult::name).containsExactly(
+			tuple(Status.CHANGED, "de.example.Local#add(int, int, int) from up.Foo#add(int, int, int)"),
+			tuple(Status.CHANGED, "de.example.Local#add(int, int, int) from kc.Core#x"),
+			tuple(Status.UNCHANGED, "de.example.Local#add(int, int)"));
+		assertThat(results.get(0).diff()).contains("+    return Math.addExact(a, Math.addExact(b, c));");
+		assertThat(results.get(1).diff()).contains("-int x;", "+long x;");
+
+		Set<String> taken = new HashSet<>();
+		assertThat(results.subList(0, 2)).extracting(r -> CheckMojo.diffFileName(r.diffName(), taken)).containsExactly(
+			"de.example.Local#add(int,_int,_int)@Foo#add(int,_int,_int).diff", "de.example.Local#add(int,_int,_int)@Core#x.diff");
+	}
+
+	@Test
+	void separatesUnchangedAndChangedUpstreamOfOneElement() {
+		var elements = new AnnotationScanner().scan(Path.of("Local.java"), Parsers.create().parse("""
+			package de.example;
+
+			import dasniko.copiedcode.CopiedFrom;
+
+			class Local {
+				@CopiedFrom(artifact = "g:a", source = "up.Foo#add(int, int)", version = "1")
+				@CopiedFrom(artifact = "g:a", source = "up.Foo#add(int, int, int)", version = "1")
+				int add(int... values) {
+					return java.util.Arrays.stream(values).sum();
+				}
+			}
+			""").getResult().orElseThrow());
+		var checker = checker();
+		var results = elements.stream().map(checker::check).toList();
+
+		assertThat(results).extracting(CheckResult::status, CheckResult::source)
+			.containsExactly(tuple(Status.UNCHANGED, "up.Foo#add(int, int)"), tuple(Status.CHANGED, "up.Foo#add(int, int, int)"));
+		assertThat(results.get(0).diff()).isEmpty();
+		assertThat(results.get(1).diff()).isNotEmpty();
+		assertThat(CheckMojo.diffFileName(results.get(1).diffName(), new HashSet<>()))
+			.isEqualTo("de.example.Local#add(int...)@Foo#add(int,_int,_int).diff");
+	}
+
+	@Test
+	void invalidOneOfSeveralAnnotationsNamesItsSource() {
+		var elements = new AnnotationScanner().scan(Path.of("Local.java"), Parsers.create().parse("""
+			import dasniko.copiedcode.CopiedFrom;
+			class Local {
+				@CopiedFrom(artifact = "g:a", source = "up.Foo#name()", version = "1")
+				@CopiedFrom(artifact = "g", source = "up.Foo#add(int, int)", version = "1")
+				String name() { return "foo"; }
+			}
+			""").getResult().orElseThrow());
+		var result = checker().check(elements.get(1));
+		assertThat(result.status()).isEqualTo(Status.INVALID);
+		assertThat(result.name()).isEqualTo("Local#name() from up.Foo#add(int, int)");
 	}
 
 	@Test

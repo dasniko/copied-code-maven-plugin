@@ -53,9 +53,16 @@ class Checker {
 		try {
 			ref = CopiedCodeReference.from(element);
 		} catch (InvalidReferenceException e) {
-			return new CheckResult(element.file(), element.line(), element.localElement(), "?", Status.INVALID, e.getMessage(), List.of());
+			String source = element.repeated() ? rawSource(element) : null;
+			return new CheckResult(element.file(), element.line(), element.localElement(), "?", Status.INVALID, e.getMessage(), List.of(),
+				source);
 		}
 		return check(ref);
+	}
+
+	private static String rawSource(AnnotatedElement element) {
+		String source = element.attributes().getOrDefault("source", "").strip();
+		return source.isEmpty() ? "?" : source;
 	}
 
 	private CheckResult check(CopiedCodeReference ref) {
@@ -216,6 +223,7 @@ class Checker {
 	}
 
 	private static CheckResult result(CopiedCodeReference ref, String upstream, Status status, String message, List<String> diff) {
-		return new CheckResult(ref.file(), ref.line(), ref.localElement(), upstream, status, message, diff);
+		return new CheckResult(ref.file(), ref.line(), ref.localElement(), upstream, status, message, diff,
+			ref.repeated() ? ref.source().toString() : null);
 	}
 }

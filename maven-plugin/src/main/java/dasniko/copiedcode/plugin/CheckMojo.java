@@ -78,7 +78,8 @@ public class CheckMojo extends AbstractMojo {
 	private boolean includeTestSources;
 
 	/**
-	 * Directory the diffs of changed upstream elements are written to, one file per annotated element.
+	 * Directory the diffs of changed upstream elements are written to, one file per annotation. The file is named after the local
+	 * element; for one of several annotations on the same element, followed by {@code @} and the upstream element without package.
 	 */
 	@Parameter(property = "copied-code.diffOutputDirectory", defaultValue = "${project.build.directory}/copied-code")
 	private File diffOutputDirectory;
@@ -197,7 +198,7 @@ public class CheckMojo extends AbstractMojo {
 			writeDiff(result, diffFileNames);
 		}
 
-		String headline = result.status() + " " + result.localElement() + " (" + result.location() + ")";
+		String headline = result.status() + " " + result.name() + " (" + result.location() + ")";
 		if (action == null) {
 			getLog().info(headline);
 			return null;
@@ -229,7 +230,7 @@ public class CheckMojo extends AbstractMojo {
 	}
 
 	private void writeDiff(CheckResult result, Set<String> diffFileNames) throws MojoExecutionException {
-		Path file = diffOutputDirectory.toPath().resolve(diffFileName(result.localElement(), diffFileNames));
+		Path file = diffOutputDirectory.toPath().resolve(diffFileName(result.diffName(), diffFileNames));
 		try {
 			Files.createDirectories(file.getParent());
 			Files.write(file, result.diff());
@@ -241,10 +242,10 @@ public class CheckMojo extends AbstractMojo {
 	/**
 	 * @param taken lower-cased names already used in this run, so that names stay unique on case-insensitive file systems, too
 	 */
-	static String diffFileName(String localElement, Set<String> taken) {
-		String base = localElement.replaceAll("[^\\w.#(),-]", "_");
+	static String diffFileName(String diffName, Set<String> taken) {
+		String base = diffName.replaceAll("[^\\w.#(),@-]", "_");
 		if (base.length() > MAX_DIFF_FILE_NAME) {
-			base = base.substring(0, MAX_DIFF_FILE_NAME) + "-" + Integer.toHexString(localElement.hashCode());
+			base = base.substring(0, MAX_DIFF_FILE_NAME) + "-" + Integer.toHexString(diffName.hashCode());
 		}
 		String name = base;
 		for (int i = 2; !taken.add(name.toLowerCase(Locale.ROOT)); i++) {

@@ -1,6 +1,7 @@
 package dasniko.copiedcode;
 
 import java.lang.annotation.Documented;
+import java.lang.annotation.Repeatable;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
 
@@ -16,12 +17,16 @@ import static java.lang.annotation.RetentionPolicy.SOURCE;
  * The {@code copied-code-maven-plugin} compares the referenced upstream element at {@link #version()} with the same element at the
  * version the project currently builds against, and reports upstream changes, so that the local copy can be reviewed and updated.
  * The local copy itself is never compared, so a {@link #modified() modified} copy is checked the same way as an unmodified one.
+ * <p>
+ * An element combining code copied from several upstream elements carries one annotation per upstream element, also mixed with
+ * {@link CopiedFromKeycloak}. Each is checked on its own; two of them must not reference the same upstream element.
  *
  * @see CopiedFromKeycloak
  */
 @Documented
 @Retention(SOURCE)
 @Target({TYPE, METHOD, CONSTRUCTOR, FIELD})
+@Repeatable(CopiedFrom.List.class)
 public @interface CopiedFrom {
 
 	/**
@@ -67,4 +72,16 @@ public @interface CopiedFrom {
 	 * Optional date when the code was copied, e.g. {@code "2026-10-21"}.
 	 */
 	String copiedAt() default "";
+
+	/**
+	 * Container of repeated {@link CopiedFrom} annotations, for an element combining code copied from several upstream elements.
+	 * Usually not written explicitly: repeating {@code @CopiedFrom} has the same effect.
+	 */
+	@Documented
+	@Retention(SOURCE)
+	@Target({TYPE, METHOD, CONSTRUCTOR, FIELD})
+	@interface List {
+
+		CopiedFrom[] value();
+	}
 }
