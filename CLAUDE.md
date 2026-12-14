@@ -58,6 +58,13 @@ holds what the code does not tell you.
 - Of a multi-variable field declaration only the referenced variable is compared (a clone without the others), so changes to a
   sibling do not count, but shared modifiers, type and annotations do.
 - Diff file names are unique per run, also ignoring case (macOS/Windows), and shortened with a hash beyond 200 characters.
+- Both annotations are `@Repeatable` (containers nested as `.List`, like Jakarta Validation). Each annotation is its own
+  `AnnotatedElement` and result. Only for an element with several annotations (`repeated`) the output appends
+  `from <upstream source>` and the diff file name `@<upstream source without package>`: always adding it would have changed
+  every existing log line and diff file name for the common single-annotation case.
+- Duplicate upstream references on one element are detected in the scanner, before artifact auto-detection: an empty
+  `@CopiedFromKeycloak` artifact only equals another empty one. Detecting it after resolution was rejected as it needs the
+  per-element grouping in the `Checker`, which checks one annotation at a time.
 
 ## Testing
 
@@ -65,6 +72,8 @@ holds what the code does not tell you.
 - Invoker ITs (`maven-plugin/src/it`): `setup-upstream-1.0`/`-2.0` install a fake `org.keycloak:it-fake-upstream` with sources
   into the isolated `target/local-repo`, so `@CopiedFromKeycloak` and auto-detection are covered without real Keycloak.
   `fail-on-drift` also proves that `<upstreams>` wins over the dependency version (dependency 1.0, configured 2.0).
+  `multiple-sources` covers repeated, mixed and container annotations (`JwtAuthenticator` unchanged, `SecretAuthenticator`
+  changed).
 - Manually verified against real Keycloak 26.2.0 → 26.8.1 (2026-10-21), useful as a reference:
   `UsernamePasswordForm#action(AuthenticationFlowContext)` CHANGED (passkey branch), `Time#currentTime()` CHANGED (only
   `@Deprecated` added), `Time#currentTimeMillis()` UNCHANGED (Javadoc only), `Time#toDate` INVALID (overloaded),

@@ -15,9 +15,10 @@ import java.util.regex.Pattern;
  * @param source        upstream element; for a member annotation without explicit member, the member derived from the local element
  * @param version       baseline upstream version
  * @param derivedMember whether the member of {@code source} was derived from the local element, as the annotation names a type only
+ * @param repeated      whether the local element carries several annotations
  */
 record CopiedCodeReference(Path file, int line, String localElement, String groupId, String artifactId, SourceRef source,
-						   String version, boolean derivedMember) {
+						   String version, boolean derivedMember, boolean repeated) {
 
 	static final String KEYCLOAK_GROUP_ID = "org.keycloak";
 
@@ -71,6 +72,6 @@ record CopiedCodeReference(Path file, int line, String localElement, String grou
 		}
 
 		return new CopiedCodeReference(element.file(), element.line(), element.localElement(), groupId, artifactId, source, version,
-			derivedMember);
+			derivedMember, element.repeated());
 	}
 }

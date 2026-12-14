@@ -1,6 +1,7 @@
 package dasniko.copiedcode;
 
 import java.lang.annotation.Documented;
+import java.lang.annotation.Repeatable;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
 
@@ -12,10 +13,12 @@ import static java.lang.annotation.RetentionPolicy.SOURCE;
 
 /**
  * Marks code copied from Keycloak. Same as {@link CopiedFrom}, with the groupId fixed to {@code org.keycloak}.
+ * Repeatable like {@link CopiedFrom}, also mixed with it.
  */
 @Documented
 @Retention(SOURCE)
 @Target({TYPE, METHOD, CONSTRUCTOR, FIELD})
+@Repeatable(CopiedFromKeycloak.List.class)
 public @interface CopiedFromKeycloak {
 
 	/**
@@ -55,4 +58,16 @@ public @interface CopiedFromKeycloak {
 	 * Optional date when the code was copied, e.g. {@code "2026-10-21"}.
 	 */
 	String copiedAt() default "";
+
+	/**
+	 * Container of repeated {@link CopiedFromKeycloak} annotations, for an element combining code copied from several upstream elements.
+	 * Usually not written explicitly: repeating {@code @CopiedFromKeycloak} has the same effect.
+	 */
+	@Documented
+	@Retention(SOURCE)
+	@Target({TYPE, METHOD, CONSTRUCTOR, FIELD})
+	@interface List {
+
+		CopiedFromKeycloak[] value();
+	}
 }

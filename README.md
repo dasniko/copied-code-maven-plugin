@@ -81,6 +81,46 @@ referenced variable is compared, together with the shared modifiers and type.
 - `@CopiedFromKeycloak`: optional, the artifactId only (groupId is `org.keycloak`). If empty, the plugin searches the project's
   `org.keycloak` dependencies for the type's class file, and only downloads the sources of the dependency that contains it.
 
+### Several sources for one element
+
+When code from several upstream elements was merged into one local element, e.g. two almost identical upstream methods into
+one method of an abstract base class, repeat the annotation, once per upstream element. `@CopiedFrom` and `@CopiedFromKeycloak`
+can be mixed.
+
+```java
+@CopiedFromKeycloak(
+  source = "org.keycloak.authentication.authenticators.client.JWTClientAuthenticator#authenticateClient(ClientAuthenticationFlowContext)",
+  version = "26.8.2", modified = true)
+@CopiedFromKeycloak(
+  source = "org.keycloak.authentication.authenticators.client.JWTClientSecretAuthenticator#authenticateClient(ClientAuthenticationFlowContext)",
+  version = "26.8.2", modified = true)
+public void authenticateClient(ClientAuthenticationFlowContext context) {
+  …
+}
+```
+
+The explicit container notation `@CopiedFrom.List({…})` / `@CopiedFromKeycloak.List({…})` works the same way:
+
+```java
+@CopiedFromKeycloak.List({
+  @CopiedFromKeycloak(source = "org.keycloak.authentication.authenticators.client.JWTClientAuthenticator", version = "26.8.2"),
+  @CopiedFromKeycloak(source = "org.keycloak.authentication.authenticators.client.JWTClientSecretAuthenticator", version = "26.8.2")
+})
+public void authenticateClient(ClientAuthenticationFlowContext context) {
+  …
+}
+```
+
+- Each annotation is checked on its own and has its own result and `version`. A `source` naming a type only refers to the member
+  with the local element's signature in each of the types, as in the second example.
+- The results name the upstream element after the local one:
+  `CHANGED de.example.Base#authenticateClient(ClientAuthenticationFlowContext) from org.keycloak.…JWTClientSecretAuthenticator#authenticateClient(ClientAuthenticationFlowContext) (…)`.
+- Their diff files are named `<local element>@<upstream element without package>.diff`, e.g.
+  `de.example.Base#authenticateClient(ClientAuthenticationFlowContext)@JWTClientSecretAuthenticator#authenticateClient(ClientAuthenticationFlowContext).diff`.
+  With a single annotation, output and file name stay `<local element>` only.
+- Two annotations of one element referencing the same upstream element (same artifact and element, whatever the `version`)
+  are `INVALID`. An artifact to be detected only equals another one to be detected, as the detection happens later.
+
 ## Plugin configuration
 
 ```xml
@@ -118,7 +158,7 @@ The goal `check` binds to `verify` by default.
 | `ignoreComments` | `copied-code.ignoreComments` | `true` | Ignore comment and Javadoc changes upstream |
 | `includeTestSources` | `copied-code.includeTestSources` | `true` | Scan test sources, too |
 | `encoding` | `copied-code.encoding` | `${project.build.sourceEncoding}` | Encoding of the local sources, UTF-8 if not set |
-| `diffOutputDirectory` | `copied-code.diffOutputDirectory` | `${project.build.directory}/copied-code` | One `.diff` file per changed element |
+| `diffOutputDirectory` | `copied-code.diffOutputDirectory` | `${project.build.directory}/copied-code` | One `.diff` file per changed upstream element, see [Several sources for one element](#several-sources-for-one-element) |
 | `skip` | `copied-code.skip` | `false` | Skip the check |
 
 The current version of an upstream artifact is determined in this order; the first match wins:
@@ -136,7 +176,7 @@ The current version of an upstream artifact is determined in this order; the fir
 | `CHANGED` | upstream changed: review your copy, then bump `version`; also when a method referenced without parameter types became overloaded | fail |
 | `REMOVED` | element no longer exists at the current version (removed, renamed or moved) | fail |
 | `UNRESOLVABLE` | baseline sources/element, current sources, or the current version cannot be determined, or a local source file mentioning the annotations cannot be parsed | fail |
-| `INVALID` | malformed annotation or reference ambiguous at the baseline (e.g. overloaded method without parameter types) | always fail |
+| `INVALID` | malformed annotation, reference ambiguous at the baseline (e.g. overloaded method without parameter types), or the same upstream element referenced twice by one element | always fail |
 
 Example output:
 
